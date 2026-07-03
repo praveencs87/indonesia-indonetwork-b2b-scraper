@@ -1,121 +1,88 @@
-import { armKillSwitch, disarmKillSwitch } from './utils/timeoutManager.js';
+import { armKillSwitch, disarmKillSwitch, shouldStop } from './utils/timeoutManager.js';
 import { Actor, log } from 'apify';
-import { PlaywrightCrawler } from 'crawlee';
+import { CheerioCrawler } from 'crawlee';
 
 await Actor.init();
 
 try {
     const input = await Actor.getInput();
     const { 
-        keyword = 'care home', 
-        location = 'London', 
+        keyword = 'pipa', 
         maxLeads = 100,
         proxyConfiguration 
     } = input || {};
 
-    const proxyConfig = await Actor.createProxyConfiguration(proxyConfiguration || { 
-        useApifyProxy: true,
-        apifyProxyGroups: ['RESIDENTIAL'],
-        apifyProxyCountry: 'GB'
-    });
+    const proxyConfig = proxyConfiguration
+        ? await Actor.createProxyConfiguration(proxyConfiguration)
+        : undefined;
 
-    log.info(`Searching Carehome.co.uk for "${keyword}" in "${location}"`);
+    log.info(`Searching Indonetwork (Indonesia) for "${keyword}"`);
     await Actor.charge({ eventName: 'apify-actor-start', count: 1 });
 
     let extractedCount = 0;
 
-    const crawler = new PlaywrightCrawler({
+    const crawler = new CheerioCrawler({
         proxyConfiguration: proxyConfig,
-        maxConcurrency: 2,
-        navigationTimeoutSecs: 90,
-        browserPoolOptions: {
-            useFingerprints: true,
-        },
-        async requestHandler({ page, request, log, enqueueLinks }) {
+        maxConcurrency: 10,
+        maxRequestRetries: 3,
+
+        async requestHandler({ $, request, log, enqueueLinks }) {
+            if (shouldStop() || extractedCount >= maxLeads) return;
+
             log.info(`Parsing directory page: ${request.url}`);
             
-            await page.waitForSelector('.profile-card, .search-result, .list-card, .list-group-item', { timeout: 30000 }).catch(() => log.warning('Timeout waiting for DOM'));
-
-            const title = await page.title();
-            const body = await page.content();
-            // Checking for Incapsula blocks
-            if (title.includes('Attention Required') || body.includes('_Incapsula_Resource') || body.includes('Request unsuccessful')) {
-                throw new Error('Blocked by Incapsula WAF. Retrying with residential proxy...');
-            }
-
-            const items = await page.$$('.profile-card, .search-result-item, .list-card, .list-group-item');
+            const results = $('.card, .product, .company').toArray();
             
-            for (const item of items) {
-                if (extractedCount >= maxLeads) break;
+            for (const el of results) {
+                if (shouldStop() || extractedCount >= maxLeads) break;
 
-                const nameElement = await item.$('h2, .profile-name, [itemprop="name"]');
-                if (!nameElement) continue;
-                const careHomeName = (await nameElement.innerText()).trim();
-
-                const addressElement = await item.$('.address, [itemprop="address"]');
-                const address = addressElement ? (await addressElement.innerText()).trim().replace(/\s+/g, ' ') : '';
-
-                // Ratings (e.g. "9.8")
-                const ratingElement = await item.$('.score, .rating, [itemprop="ratingValue"]');
-                const rating = ratingElement ? (await ratingElement.innerText()).trim() : '';
+                const $el = $(el);
                 
-                // Reviews count
-                const reviewElement = await item.$('.reviews-count, [itemprop="reviewCount"]');
-                const reviews = reviewElement ? (await reviewElement.innerText()).trim() : '';
+                // Get company name
+                const businessName = $el.find('.company-name').text().trim();
+                if (!businessName) continue;
 
-                // Phones - often hidden behind a click or just displayed
-                const phoneElement = await item.$('.tel, .phone, a[href^="tel:"]');
-                let phone = phoneElement ? (await phoneElement.innerText()).trim() : '';
-                if(phone.toLowerCase().includes('reveal') || phone.toLowerCase().includes('show')) {
-                    try {
-                        const phoneBtn = await item.$('button.tel-reveal, a.show-phone');
-                        if (phoneBtn) {
-                            await phoneBtn.click();
-                            await page.waitForTimeout(500);
-                            const updatedPhone = await item.$('a[href^="tel:"]');
-                            phone = updatedPhone ? (await updatedPhone.getAttribute('href')).replace('tel:', '') : '';
-                        }
-                    } catch(e) {}
+                // Decode base64 phone/wa
+                let phone = '';
+                const waBase64 = $el.find('button.btn-wa').attr('data-text');
+                const phoneBase64 = $el.find('button.btn-phone').attr('data-text');
+
+                if (waBase64) {
+                    phone = Buffer.from(waBase64, 'base64').toString('utf8');
+                } else if (phoneBase64) {
+                    phone = Buffer.from(phoneBase64, 'base64').toString('utf8');
                 }
 
-                // Care Type (e.g., Nursing, Dementia)
-                const typeElement = await item.$('.care-type, .tags');
-                const careType = typeElement ? (await typeElement.innerText()).trim() : keyword;
+                const address = $el.find('.location').text().replace(/\s+/g, ' ').trim();
                 
-                const urlElement = await item.$('h2 a, a.profile-link');
-                const listingUrl = urlElement ? await urlElement.getAttribute('href') : '';
-                const fullListingUrl = listingUrl && !listingUrl.startsWith('http') ? new URL(listingUrl, 'https://www.carehome.co.uk').toString() : listingUrl;
+                // Get product title and URL if available
+                const titleElement = $el.find('.title-name a');
+                const title = titleElement.text().trim();
+                const path = titleElement.attr('href') || '';
+                const listingUrl = path ? new URL(path, 'https://www.indonetwork.co.id').toString() : request.url;
 
-                if (careHomeName && careHomeName.length > 2) {
-                    const record = {
-                        careHomeName,
-                        careType,
-                        address,
-                        phone,
-                        rating: `${rating} ${reviews}`.trim(),
-                        listingUrl: fullListingUrl,
-                        scrapedAt: new Date().toISOString()
-                    };
+                const record = {
+                    businessName,
+                    productOrService: title || keyword,
+                    address,
+                    phone,
+                    listingUrl,
+                    country: 'Indonesia',
+                    scrapedAt: new Date().toISOString()
+                };
 
-                    await Actor.pushData(record);
-                    await Actor.charge({ eventName: 'lead-extracted', count: 1 });
-                    extractedCount++;
-                    log.info(`✅ Extracted: ${careHomeName} (${extractedCount}/${maxLeads})`);
-                }
+                await Actor.pushData(record);
+                await Actor.charge({ eventName: 'lead-extracted', count: 1 });
+                extractedCount++;
+                log.info(`✅ Extracted: ${businessName} (${extractedCount}/${maxLeads})`);
             }
 
             // Pagination
-            if (extractedCount < maxLeads) {
-                const hasNextPage = await page.$('a.next-page, a[rel="next"], li.next a');
-                if (hasNextPage) {
-                    const nextUrl = await hasNextPage.getAttribute('href');
-                    if (nextUrl) {
-                        const absoluteUrl = new URL(nextUrl, 'https://www.carehome.co.uk').toString();
-                        log.info(`Enqueuing next page: ${absoluteUrl}`);
-                        await enqueueLinks({
-                            urls: [absoluteUrl],
-                        });
-                    }
+            if (!shouldStop() && extractedCount < maxLeads && results.length > 0) {
+                const nextLink = $('a[rel="next"], .pagination li:last-child a').attr('href');
+                if (nextLink) {
+                    const nextUrl = new URL(nextLink, 'https://www.indonetwork.co.id').toString();
+                    await enqueueLinks({ urls: [nextUrl] });
                 }
             }
         },
@@ -124,17 +91,16 @@ try {
         }
     });
 
-    const startUrl = `https://www.indonetwork.co.id/care_search_results.cfm/searchcounty/${encodeURIComponent(location.toLowerCase())}`;
+    const formatKeyword = encodeURIComponent(keyword.toLowerCase());
+    const startUrl = `https://www.indonetwork.co.id/search?q=${formatKeyword}`;
     
-    await crawler.addRequests([{
-        url: startUrl
-    }]);
+    await crawler.addRequests([{ url: startUrl }]);
 
     armKillSwitch(crawler);
     await crawler.run();
     disarmKillSwitch();
 
-    log.info(`🎉 Done! Extracted ${extractedCount} UK care home leads.`);
+    log.info(`🎉 Done! Extracted ${extractedCount} Indonesian business leads from Indonetwork.`);
 
 } catch (error) {
     console.error('CRASH:', error);

@@ -1,5 +1,5 @@
 {
-  "name": "indonesia-indonetwork-b2b-scraper",
+  "name": "czech-zlatestranky-scraper",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
@@ -13,7 +13,7 @@
   "type": "module",
   "dependencies": {
     "apify": "^3.7.2",
-    "crawlee": "^3.17.0",
-    "playwright": "^1.61.1"
+    "cheerio": "^1.2.0",
+    "crawlee": "^3.17.0"
   }
 }
