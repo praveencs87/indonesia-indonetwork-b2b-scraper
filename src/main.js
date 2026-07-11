@@ -7,7 +7,7 @@ await Actor.init();
 try {
     const input = await Actor.getInput();
     const { 
-        keyword = 'pipa', 
+        startUrls = [], 
         maxLeads = 100,
         proxyConfiguration 
     } = input || {};
@@ -16,7 +16,7 @@ try {
         ? await Actor.createProxyConfiguration(proxyConfiguration)
         : undefined;
 
-    log.info(`Searching Indonetwork (Indonesia) for "${keyword}"`);
+    log.info(`Searching Indonetwork (Indonesia)...`);
     await Actor.charge({ eventName: 'apify-actor-start', count: 1 });
 
     let extractedCount = 0;
@@ -63,7 +63,7 @@ try {
 
                 const record = {
                     businessName,
-                    productOrService: title || keyword,
+                    productOrService: title || '',
                     address,
                     phone,
                     listingUrl,
@@ -91,10 +91,14 @@ try {
         }
     });
 
-    const formatKeyword = encodeURIComponent(keyword.toLowerCase());
-    const startUrl = `https://www.indonetwork.co.id/search?q=${formatKeyword}`;
-    
-    await crawler.addRequests([{ url: startUrl }]);
+    if (startUrls && startUrls.length > 0) {
+        for (const req of startUrls) {
+            await crawler.addRequests([{ url: typeof req === 'string' ? req : req.url }]);
+        }
+    } else {
+        log.warning('No startUrls provided. Using default.');
+        await crawler.addRequests([{ url: 'https://www.indonetwork.co.id/search?q=pipa' }]);
+    }
 
     armKillSwitch(crawler);
     await crawler.run();

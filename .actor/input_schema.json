@@ -3,12 +3,14 @@
     "type": "object",
     "schemaVersion": 1,
     "properties": {
-        "keyword": {
-            "title": "Keyword",
-            "type": "string",
-            "description": "The specific product or category (e.g., 'pipa', 'besi').",
-            "editor": "textfield",
-            "prefill": "pipa"
+        "startUrls": {
+            "title": "Start URLs",
+            "type": "array",
+            "description": "List of search URLs to scrape.",
+            "editor": "requestListSources",
+            "prefill": [
+                { "url": "https://www.indonetwork.co.id/search?q=pipa" }
+            ]
         },
         "maxLeads": {
             "title": "Maximum Leads",
@@ -25,5 +27,5 @@
             "editor": "proxy"
         }
     },
-    "required": ["keyword"]
+    "required": ["startUrls"]
 }
